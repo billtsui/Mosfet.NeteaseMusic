@@ -9,7 +9,6 @@ namespace Mosfet.NeteaseMusic;
 public class NeteaseMusic
 {
     private const short MinFileNum = 20;
-    private static HeaderHandler _headerHandler = new();
 
     public static void Main(string[] args)
     {
@@ -22,8 +21,7 @@ public class NeteaseMusic
             });
 
         if (string.IsNullOrEmpty(p.Path)) return;
-        _headerHandler = AssembleChain();
-        NeteaseMusic neteaseMusic =  new NeteaseMusic();
+        NeteaseMusic neteaseMusic = new NeteaseMusic();
         neteaseMusic.Run(p);
     }
 
@@ -52,8 +50,10 @@ public class NeteaseMusic
                 FileUtils.ReadFileList(directoryInfo!.GetDirectories("convert")[0].FullName, ".flac");
             if (convertedFileList.Count != 0)
             {
-                var convertedFileNameSet = convertedFileList.Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet();
-                fileInfoList.RemoveAll(file => convertedFileNameSet.Contains(Path.GetFileNameWithoutExtension(file.Name)));
+                var convertedFileNameSet =
+                    convertedFileList.Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet();
+                fileInfoList.RemoveAll(file =>
+                    convertedFileNameSet.Contains(Path.GetFileNameWithoutExtension(file.Name)));
             }
         }
 
@@ -62,10 +62,15 @@ public class NeteaseMusic
             Console.WriteLine("暂无需要转换的歌曲.");
             return;
         }
+
         Console.WriteLine($"找到 {fileInfoList.Count} 首歌曲.");
 
         Stopwatch stopWatch = new Stopwatch();
-        stopWatch.Start();
+       
+
+        int songCount = fileInfoList.Count % parameter.ThreadNum == 0
+            ? fileInfoList.Count / parameter.ThreadNum
+            : fileInfoList.Count / parameter.ThreadNum + 1;
 
         if (fileInfoList.Count >= MinFileNum)
         {
@@ -73,16 +78,12 @@ public class NeteaseMusic
 
             for (var i = 0; i < tasks.Length; i++)
             {
-                int tempI = i;
-                tasks[i] = new Task(() =>
-                {
-                    int songCount = fileInfoList.Count % parameter.ThreadNum == 0
-                        ? fileInfoList.Count / parameter.ThreadNum
-                        : fileInfoList.Count / parameter.ThreadNum + 1;
-                    ProcessFile(fileInfoList.Skip(tempI * songCount).Take(songCount).ToList());
-                });
+                var files = fileInfoList.Skip(i * songCount).Take(songCount).ToList();
+                tasks[i] = new Task(() => { ProcessFile(files); });
             }
 
+            stopWatch.Start();
+            
             tasks.AsParallel().ForAll(t => t.Start());
 
             Task.WaitAll(tasks);
@@ -95,14 +96,14 @@ public class NeteaseMusic
         stopWatch.Stop();
         var ts = stopWatch.Elapsed;
         // Format and display the TimeSpan value.
-        string elapsedTime = String.Format("{0:00}:{1:00}:{2:00}.{3:00}",
-            ts.Hours, ts.Minutes, ts.Seconds,
+        string elapsedTime = String.Format("{0:00}:{1:00}.{2:00}", ts.Minutes, ts.Seconds,
             ts.Milliseconds / 10);
         Console.WriteLine($"已完成！用时 {elapsedTime}");
     }
 
     private void ProcessFile(List<FileInfo> fileInfoList)
     {
+        HeaderHandler headerHandler = AssembleChain();
         fileInfoList = fileInfoList.OrderByDescending(f => f.Length).ToList();
 
         //给图片5MB空间
@@ -121,7 +122,7 @@ public class NeteaseMusic
             {
                 using (var fs = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read))
                 {
-                    _headerHandler.Handle(fileInfo, fs, rc4KeyDataArray, pictureDataArray, ncmObject);
+                    headerHandler.Handle(fileInfo, fs, rc4KeyDataArray, pictureDataArray, ncmObject);
                 }
 
                 Console.WriteLine(ncmObject.ToString());
@@ -140,9 +141,10 @@ public class NeteaseMusic
         }
     }
 
-    private static HeaderHandler AssembleChain()
+    private HeaderHandler AssembleChain()
     {
-        _headerHandler.SetNext(new Skip2Handler())
+        HeaderHandler headerHandler = new HeaderHandler();
+        headerHandler.SetNext(new Skip2Handler())
             .SetNext(new Rc4KeyLengthHandler())
             .SetNext(new Rc4KeyHandler())
             .SetNext(new MetaLengthHandler())
@@ -153,6 +155,6 @@ public class NeteaseMusic
             .SetNext(new AlbumImageHandler())
             .SetNext(new MusicDataHandler());
 
-        return _headerHandler;
+        return headerHandler;
     }
 }
