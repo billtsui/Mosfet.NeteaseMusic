@@ -21,7 +21,7 @@ public class NeteaseMusic
             });
 
         if (string.IsNullOrEmpty(p.Path)) return;
-        NeteaseMusic neteaseMusic = new NeteaseMusic();
+        var neteaseMusic = new NeteaseMusic();
         neteaseMusic.Run(p);
     }
 
@@ -94,11 +94,7 @@ public class NeteaseMusic
         }
 
         stopWatch.Stop();
-        var ts = stopWatch.Elapsed;
-        // Format and display the TimeSpan value.
-        string elapsedTime = String.Format("{0:00}:{1:00}.{2:00}", ts.Minutes, ts.Seconds,
-            ts.Milliseconds / 10);
-        Console.WriteLine($"已完成！用时 {elapsedTime}");
+        Console.WriteLine($"已完成！用时 {stopWatch.Elapsed:hh\\:mm\\:ss\\:fffff}");
     }
 
     private void ProcessFile(List<FileInfo> fileInfoList)
