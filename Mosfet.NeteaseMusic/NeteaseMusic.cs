@@ -81,19 +81,20 @@ public class NeteaseMusic
                 var files = fileInfoList.Skip(i * songCount).Take(songCount).ToList();
                 tasks[i] = new Task(() => { ProcessFile(files); });
             }
-
+            
             stopWatch.Start();
             
             tasks.AsParallel().ForAll(t => t.Start());
-
             Task.WaitAll(tasks);
         }
         else
-        {
+        {   
+            stopWatch.Start();
             ProcessFile(fileInfoList);
         }
 
         stopWatch.Stop();
+
         Console.WriteLine($"已完成！用时 {stopWatch.Elapsed:hh\\:mm\\:ss\\:fffff}");
     }
 
