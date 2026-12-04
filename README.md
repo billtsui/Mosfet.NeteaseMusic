@@ -1,6 +1,6 @@
 # Mosfet.NeteaseMusic
 
-[![.NET](https://github.com/billtsui/Mosfet.NeteaseMusic/actions/workflows/dotnet.yml/badge.svg)](https://github.com/billtsui/Mosfet.NeteaseMusic/actions/workflows/dotnet.yml) ![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg) ![.NET Version](https://img.shields.io/badge/.NET-10.0.9-%23512bd4.svg?&logoColor=white) ![Windows 11](https://custom-icon-badges.demolab.com/badge/Windows_11-0078D6?logo=windows11) ![macOS 15](https://img.shields.io/badge/macOS_15-%231F161F?logo=apple&logoColor=fff" ) ![Ubuntu 24.04](https://img.shields.io/badge/Ubuntu_24.04-E95420?logo=Ubuntu&logoColor=white)
+[![.NET](https://github.com/billtsui/Mosfet.NeteaseMusic/actions/workflows/dotnet.yml/badge.svg)](https://github.com/billtsui/Mosfet.NeteaseMusic/actions/workflows/dotnet.yml) ![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg) ![.NET Version](https://img.shields.io/badge/.NET-8.0.134-%23512bd4.svg?&logoColor=white) ![Windows 11](https://custom-icon-badges.demolab.com/badge/Windows_11_26H2-0078D6?logo=windows11) ![macOS 15](https://img.shields.io/badge/macOS_12.7.6-%231F161F?logo=apple&logoColor=fff" ) ![Pop!_OS 24.04](https://img.shields.io/badge/Pop!__OS_24.04-48B9C7?logo=popos&logoColor=fff)
 
 
 <div align="center">
