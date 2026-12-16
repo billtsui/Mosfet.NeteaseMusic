@@ -16,11 +16,11 @@ public class MusicDataHandler : AbstractHandler
         int offset = 0;
         int sum = 0;
 
-        var currentDir = file?.Directory?.Parent?.FullName;
-        if (OperatingSystem.IsMacOS()) currentDir += "/convert/";
-        if (OperatingSystem.IsWindows()) currentDir += "\\convert\\";
+        var baseDir = file.Directory?.Parent?.FullName ?? file.DirectoryName!;
+        var outputDir = Path.Combine(baseDir, "convert");
+        var fileName = $"{Path.GetFileNameWithoutExtension(file.Name)}.{ncmObject.NeteaseCopyrightData!.Format}";
+        var newFile = Path.Combine(outputDir, fileName);
 
-        var newFile = $"{currentDir + file?.Name[..^4]}.{ncmObject?.NeteaseCopyrightData?.Format}";
         using (var stream = new FileStream(newFile, FileMode.Create, FileAccess.Write))
         {
             for (int len; (len = fs.Read(buffer)) > 0;)
@@ -30,14 +30,14 @@ public class MusicDataHandler : AbstractHandler
                 offset += len;
                 sum += len;
             }
-
-            stream.Flush();
-            stream.Close();
         }
 
-        Track track = new Track(newFile);
-        track.EmbeddedPictures.Add(PictureInfo.fromBinaryData(pictureDataArray));
-        track.Save();
+        if (ncmObject.AlbumImageLength > 0)
+        {
+            var track = new Track(newFile);
+            track.EmbeddedPictures.Add(PictureInfo.fromBinaryData(pictureDataArray.AsSpan(0, ncmObject.AlbumImageLength).ToArray()));
+            track.Save();
+        }
 
 
         ncmObject.MusicDataArrayLength = sum;

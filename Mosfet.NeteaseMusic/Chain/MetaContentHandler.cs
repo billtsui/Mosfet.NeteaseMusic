@@ -9,6 +9,9 @@ public class MetaContentHandler : AbstractHandler
 {
     private static readonly byte[] MetaKey =
         { 0x23, 0x31, 0x34, 0x6C, 0x6A, 0x6B, 0x5F, 0x21, 0x5C, 0x5D, 0x26, 0x30, 0x55, 0x3C, 0x27, 0x28 };
+    private static readonly  JsonSerializerOptions options = new JsonSerializerOptions{
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
 
     public override void Handle(FileInfo file, FileStream fs, byte[] rc4KeyDataArray, byte[] pictureDataArray, NcmObject ncmObject)
     {
@@ -27,10 +30,7 @@ public class MetaContentHandler : AbstractHandler
 
         //去除 music: 字符
         ncmObject.MetaData = metaContentStr.Replace("music:", "");
-        JsonSerializerOptions options = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        };
+       
         ncmObject.NeteaseCopyrightData =
             JsonSerializer.Deserialize<NeteaseCopyrightData>(ncmObject.MetaData, options) ??
             throw new InvalidOperationException();

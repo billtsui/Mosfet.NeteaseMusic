@@ -18,7 +18,7 @@ public class NcmObject
     public override string ToString()
     {
         return
-            $"{FileName}, Meta length:{MetaLength} kb," +
+            $"{FileName}, Meta length:{MetaLength} bytes," +
             $"Cover image length:{AlbumImageLength / 1024} kb," +
             $"Music data length:{MusicDataArrayLength / 1024 / 1024} MB";
     }

@@ -12,24 +12,25 @@ public class NeteaseMusic
 
     public static void Main(string[] args)
     {
-        var p = new Parameter();
+        var p = new Options();
         Parser.Default.ParseArguments<Options>(args)
             .WithParsed(o =>
             {
-                p.Path = o.Path;
+                p.Input = o.Input;
                 p.ThreadNum = o.ThreadNum is 1 or 2 or 4 or 8 ? o.ThreadNum : (short)1;
+                p.Output = o.Output;
             });
 
-        if (string.IsNullOrEmpty(p.Path)) return;
+        if (string.IsNullOrEmpty(p.Input)) return;
         var neteaseMusic = new NeteaseMusic();
         neteaseMusic.Run(p);
     }
 
-    private void Run(Parameter parameter)
+    private void Run(Options options)
     {
-        Console.WriteLine($"Path：{parameter.Path}。Thread Num：{parameter.ThreadNum}");
+        Console.WriteLine($"Path：{options.Input}。Thread Num：{options.ThreadNum}");
 
-        var fileInfoList = FileUtils.ReadFileList(parameter.Path!, ".ncm").OrderBy(file => file.Name).ToList();
+        var fileInfoList = FileUtils.ReadFileList(options.Input!, [".ncm"]).OrderBy(file => file.Name).ToList();
         if (fileInfoList.Count == 0)
         {
             Console.WriteLine("当前目录下没有找到ncm文件!");
@@ -46,8 +47,8 @@ public class NeteaseMusic
         else
         {
             //移除已经转换过的文件
-            var convertedFileList =
-                FileUtils.ReadFileList(directoryInfo!.GetDirectories("convert")[0].FullName, ".flac");
+            var convertedFileList = FileUtils.ReadFileList(directoryInfo!.GetDirectories("convert")[0].FullName, [".flac",".mp3"]);
+
             if (convertedFileList.Count != 0)
             {
                 var convertedFileNameSet =
@@ -68,13 +69,13 @@ public class NeteaseMusic
         Stopwatch stopWatch = new Stopwatch();
        
 
-        int songCount = fileInfoList.Count % parameter.ThreadNum == 0
-            ? fileInfoList.Count / parameter.ThreadNum
-            : fileInfoList.Count / parameter.ThreadNum + 1;
+        int songCount = fileInfoList.Count % options.ThreadNum == 0
+            ? fileInfoList.Count / options.ThreadNum
+            : fileInfoList.Count / options.ThreadNum + 1;
 
         if (fileInfoList.Count >= MinFileNum)
         {
-            Task[] tasks = new Task[parameter.ThreadNum];
+            Task[] tasks = new Task[options.ThreadNum];
 
             for (var i = 0; i < tasks.Length; i++)
             {
@@ -128,7 +129,7 @@ public class NeteaseMusic
             {
                 Console.ForegroundColor = ConsoleColor.Red;
                 Console.WriteLine($"FileName: {ncmObject.FileName}\n Error: {e}");
-                Console.ForegroundColor = ConsoleColor.White;
+                Console.ResetColor();
             }
             finally
             {
