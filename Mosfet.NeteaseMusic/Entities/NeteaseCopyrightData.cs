@@ -1,4 +1,5 @@
 using System.Runtime.Serialization;
+using System.Text.Json.Serialization;
 
 namespace Mosfet.NeteaseMusic.Entities;
 
@@ -9,7 +10,7 @@ public class NeteaseCopyrightData
 
      public string MusicName { get; set; } = "";
 
-     public string[][] Artist { get; set; } = new string[10][];
+     public string[][] Artist { get; set; } = [];
 
      public string AlbumId { get; set; } = "";
 
@@ -27,13 +28,19 @@ public class NeteaseCopyrightData
 
      public string MvId { get; set; } = "";
 
-     public List<string> Alias { get; set; } = new List<string> { };
+     public List<string>? Alias { get; set; }
 
      public string Format { get; set; } = "";
 
      public short Fee { get; set; } = 0;
 
      public float VolumeDelta { get; set; } = 0.0f;
-     
+
      public Privilege? Privilege { get; set; }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(NeteaseCopyrightData))]
+internal partial class NcmJsonContext : JsonSerializerContext
+{
 }

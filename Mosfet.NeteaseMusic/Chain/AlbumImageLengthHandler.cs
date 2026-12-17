@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Mosfet.NeteaseMusic.Entities;
 
 namespace Mosfet.NeteaseMusic.Chain;
@@ -6,11 +7,10 @@ public class AlbumImageLengthHandler : AbstractHandler
 {
     public override void Handle(FileInfo file, FileStream fs, byte[] rc4KeyDataArray, byte[] pictureDataArray, NcmObject ncmObject)
     {
-        byte[] temp = new byte[4];
-        var readResult = fs.Read(temp, 0, 4);
+        Span<byte> buffer = stackalloc byte[4];
+        fs.ReadExactly(buffer);
+        ncmObject.AlbumImageLength = BinaryPrimitives.ReadInt32LittleEndian(buffer);
 
-        ncmObject.AlbumImageLength = BitConverter.ToInt32(temp);
-        
         base.Handle(file, fs, rc4KeyDataArray, pictureDataArray, ncmObject);
     }
 }

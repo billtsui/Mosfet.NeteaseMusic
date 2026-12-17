@@ -12,6 +12,7 @@
         <NeutralLanguage>zh-Hans-CN</NeutralLanguage>
         <Version>1.0.3</Version>
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <ServerGarbageCollection>true</ServerGarbageCollection>
     </PropertyGroup>
 
     <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
