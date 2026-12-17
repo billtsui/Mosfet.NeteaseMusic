@@ -1,4 +1,6 @@
-﻿using System.Diagnostics;
+﻿using System.Buffers;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using CommandLine;
 using Mosfet.NeteaseMusic.Chain;
 using Mosfet.NeteaseMusic.Entities;
@@ -8,7 +10,20 @@ namespace Mosfet.NeteaseMusic;
 
 public class NeteaseMusic
 {
-    private const short MinFileNum = 20;
+    private const int ReadBufferSize = 128 * 1024;
+    private const int InitialPictureBufferSize = 1024 * 1024;
+    private const int Rc4KeyBufferSize = 1024;
+    private static readonly object ConsoleLock = new();
+
+    private sealed class WorkerState
+    {
+        public readonly HeaderHandler Chain = AssembleChain();
+        public readonly byte[] Rc4KeyBuffer = new byte[Rc4KeyBufferSize];
+        public readonly byte[] PictureBuffer = GC.AllocateUninitializedArray<byte>(InitialPictureBufferSize);
+        public readonly byte[] WorkBuffer = GC.AllocateUninitializedArray<byte>(256 * 1024);
+        public readonly RC4 Rc4 = new();
+        public byte[]? AudioBuffer;
+    }
 
     public static void Main(string[] args)
     {
@@ -17,8 +32,9 @@ public class NeteaseMusic
             .WithParsed(o =>
             {
                 p.Input = o.Input;
-                p.ThreadNum = o.ThreadNum is 1 or 2 or 4 or 8 ? o.ThreadNum : (short)1;
                 p.Output = o.Output;
+                var maxThreads = (short)Math.Max(Environment.ProcessorCount * 2, 16);
+                p.ThreadNum = o.ThreadNum > 0 ? Math.Min(o.ThreadNum, maxThreads) : (short)1;
             });
 
         if (string.IsNullOrEmpty(p.Input)) return;
@@ -30,29 +46,26 @@ public class NeteaseMusic
     {
         Console.WriteLine($"Path：{options.Input}。Thread Num：{options.ThreadNum}");
 
-        var fileInfoList = FileUtils.ReadFileList(options.Input!, [".ncm"]).OrderBy(file => file.Name).ToList();
+        var fileInfoList = FileUtils.ReadFileList(options.Input!, [".ncm"]);
         if (fileInfoList.Count == 0)
         {
             Console.WriteLine("当前目录下没有找到ncm文件!");
             return;
         }
 
+        var outputDir = !string.IsNullOrWhiteSpace(options.Output)
+            ? options.Output
+            : Path.Combine(fileInfoList[0].Directory?.Parent?.FullName ?? fileInfoList[0].DirectoryName!, "convert");
 
-        var directoryInfo = fileInfoList[0].Directory?.Parent;
-        if (directoryInfo?.GetDirectories("convert").Length == 0)
+        if (!Directory.Exists(outputDir))
         {
-            //创建单独的写入目录
-            directoryInfo.CreateSubdirectory("convert");
+            Directory.CreateDirectory(outputDir);
         }
         else
         {
-            //移除已经转换过的文件
-            var convertedFileList = FileUtils.ReadFileList(directoryInfo!.GetDirectories("convert")[0].FullName, [".flac",".mp3"]);
-
-            if (convertedFileList.Count != 0)
+            var convertedFileNameSet = FileUtils.ReadFileNamesWithoutExtension(outputDir, [".flac", ".mp3"]);
+            if (convertedFileNameSet.Count != 0)
             {
-                var convertedFileNameSet =
-                    convertedFileList.Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet();
                 fileInfoList.RemoveAll(file =>
                     convertedFileNameSet.Contains(Path.GetFileNameWithoutExtension(file.Name)));
             }
@@ -64,34 +77,35 @@ public class NeteaseMusic
             return;
         }
 
+        // 按文件大小降序排列，配合动态队列实现 LPT 负载均衡，消除长尾等待
+        fileInfoList.Sort((a, b) => b.Length.CompareTo(a.Length));
+
         Console.WriteLine($"找到 {fileInfoList.Count} 首歌曲.");
 
-        Stopwatch stopWatch = new Stopwatch();
-       
+        var stopWatch = Stopwatch.StartNew();
 
-        int songCount = fileInfoList.Count % options.ThreadNum == 0
-            ? fileInfoList.Count / options.ThreadNum
-            : fileInfoList.Count / options.ThreadNum + 1;
-
-        if (fileInfoList.Count >= MinFileNum)
+        if (options.ThreadNum > 1 && fileInfoList.Count > 1)
         {
-            Task[] tasks = new Task[options.ThreadNum];
-
-            for (var i = 0; i < tasks.Length; i++)
-            {
-                var files = fileInfoList.Skip(i * songCount).Take(songCount).ToList();
-                tasks[i] = new Task(() => { ProcessFile(files); });
-            }
-            
-            stopWatch.Start();
-            
-            tasks.AsParallel().ForAll(t => t.Start());
-            Task.WaitAll(tasks);
+            var degree = Math.Min(options.ThreadNum, fileInfoList.Count);
+            var partitioner = Partitioner.Create(fileInfoList, EnumerablePartitionerOptions.NoBuffering);
+            Parallel.ForEach(
+                partitioner,
+                new ParallelOptions { MaxDegreeOfParallelism = degree },
+                () => new WorkerState(),
+                (fileInfo, _, state) =>
+                {
+                    ProcessSingleFile(fileInfo, outputDir, state);
+                    return state;
+                },
+                _ => { });
         }
         else
-        {   
-            stopWatch.Start();
-            ProcessFile(fileInfoList);
+        {
+            var state = new WorkerState();
+            foreach (var fileInfo in fileInfoList)
+            {
+                ProcessSingleFile(fileInfo, outputDir, state);
+            }
         }
 
         stopWatch.Stop();
@@ -99,49 +113,50 @@ public class NeteaseMusic
         Console.WriteLine($"已完成！用时 {stopWatch.Elapsed:hh\\:mm\\:ss\\:fffff}");
     }
 
-    private void ProcessFile(List<FileInfo> fileInfoList)
+    private static void ProcessSingleFile(FileInfo fileInfo, string outputDir, WorkerState state)
     {
-        HeaderHandler headerHandler = AssembleChain();
-        fileInfoList = fileInfoList.OrderByDescending(f => f.Length).ToList();
-
-        //给图片5MB空间
-        var pictureDataArray = new byte[5 * 1024 * 1024];
-
-        //rc4给1024kb
-        byte[] rc4KeyDataArray = new byte[1024 * 1024];
-
-        foreach (var fileInfo in fileInfoList)
+        var ncmObject = new NcmObject
         {
-            var ncmObject = new NcmObject
-            {
-                FileName = fileInfo.Name
-            };
-            try
-            {
-                using (var fs = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read))
-                {
-                    headerHandler.Handle(fileInfo, fs, rc4KeyDataArray, pictureDataArray, ncmObject);
-                }
+            FileName = fileInfo.Name,
+            OutputDirectory = outputDir,
+            WorkBuffer = state.WorkBuffer,
+            AudioBuffer = state.AudioBuffer,
+            Rc4 = state.Rc4
+        };
 
-                Console.WriteLine(ncmObject.ToString());
+        try
+        {
+            using (var fs = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
+                       ReadBufferSize, FileOptions.SequentialScan))
+            {
+                state.Chain.Handle(fileInfo, fs, state.Rc4KeyBuffer, state.PictureBuffer, ncmObject);
             }
-            catch (Exception e)
+
+            state.AudioBuffer = ncmObject.AudioBuffer;
+            Console.WriteLine(ncmObject.ToString());
+        }
+        catch (Exception e)
+        {
+            lock (ConsoleLock)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
                 Console.WriteLine($"FileName: {ncmObject.FileName}\n Error: {e}");
                 Console.ResetColor();
             }
-            finally
+        }
+        finally
+        {
+            if (ncmObject.RentedPictureBuffer is not null)
             {
-                Array.Clear(pictureDataArray, 0, pictureDataArray.Length);
-                Array.Clear(rc4KeyDataArray, 0, rc4KeyDataArray.Length);
+                ArrayPool<byte>.Shared.Return(ncmObject.RentedPictureBuffer);
+                ncmObject.RentedPictureBuffer = null;
             }
         }
     }
 
-    private HeaderHandler AssembleChain()
+    private static HeaderHandler AssembleChain()
     {
-        HeaderHandler headerHandler = new HeaderHandler();
+        var headerHandler = new HeaderHandler();
         headerHandler.SetNext(new Skip2Handler())
             .SetNext(new Rc4KeyLengthHandler())
             .SetNext(new Rc4KeyHandler())
