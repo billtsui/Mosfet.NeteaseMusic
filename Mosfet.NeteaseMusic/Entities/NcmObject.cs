@@ -12,8 +12,6 @@ public class NcmObject
 
     public int MetaLength { get; set; }
 
-    public string? MetaData { get; set; }
-
     public int MusicDataArrayLength { get; set; }
     public int AlbumImageLength { get; set; }
 
@@ -24,11 +22,19 @@ public class NcmObject
     internal byte[]? RentedPictureBuffer { get; set; }
     internal RC4? Rc4 { get; set; }
 
+    internal static string FormatSize(long bytes) => bytes switch
+    {
+        <= 0 => "-",
+        < 1024 => $"{bytes} B",
+        < 10 * 1024 => $"{bytes / 1024.0:F1} KB",
+        < 1024 * 1024 => $"{bytes / 1024.0:F0} KB",
+        _ => $"{bytes / (1024.0 * 1024.0):F1} MB"
+    };
+
     public override string ToString()
     {
-        return
-            $"{FileName}, Meta length:{MetaLength} bytes," +
-            $"Cover image length:{AlbumImageLength / 1024} kb," +
-            $"Music data length:{MusicDataArrayLength / 1024 / 1024} MB";
+        var format = (NeteaseCopyrightData?.Format ?? "?").ToUpperInvariant();
+        var name = Path.GetFileNameWithoutExtension(FileName ?? string.Empty);
+        return $"{format,-4}  {FormatSize(MusicDataArrayLength),8}  {FormatSize(AlbumImageLength),8}  {name}";
     }
 }

@@ -13,6 +13,7 @@ public class NeteaseMusic
     private const int ReadBufferSize = 128 * 1024;
     private const int InitialPictureBufferSize = 1024 * 1024;
     private const int Rc4KeyBufferSize = 1024;
+    private const int MaxNameCols = 48;
     private static readonly object ConsoleLock = new();
 
     private sealed class WorkerState
@@ -38,18 +39,15 @@ public class NeteaseMusic
             });
 
         if (string.IsNullOrEmpty(p.Input)) return;
-        var neteaseMusic = new NeteaseMusic();
-        neteaseMusic.Run(p);
+        new NeteaseMusic().Run(p);
     }
 
     private void Run(Options options)
     {
-        Console.WriteLine($"Path：{options.Input}。Thread Num：{options.ThreadNum}");
-
         var fileInfoList = FileUtils.ReadFileList(options.Input!, [".ncm"]);
         if (fileInfoList.Count == 0)
         {
-            Console.WriteLine("当前目录下没有找到ncm文件!");
+            Console.WriteLine($"输入目录: {options.Input}\n当前目录下没有找到 ncm 文件!");
             return;
         }
 
@@ -63,14 +61,12 @@ public class NeteaseMusic
         }
         else
         {
-            var convertedFileNameSet = FileUtils.ReadFileNamesWithoutExtension(outputDir, [".flac", ".mp3"]);
-            if (convertedFileNameSet.Count != 0)
-            {
-                fileInfoList.RemoveAll(file =>
-                    convertedFileNameSet.Contains(Path.GetFileNameWithoutExtension(file.Name)));
-            }
+            var converted = FileUtils.ReadFileNamesWithoutExtension(outputDir, [".flac", ".mp3"]);
+            if (converted.Count != 0)
+                fileInfoList.RemoveAll(f => converted.Contains(Path.GetFileNameWithoutExtension(f.Name)));
         }
 
+        Console.WriteLine($"输入目录: {options.Input}\n输出目录: {outputDir}");
         if (fileInfoList.Count == 0)
         {
             Console.WriteLine("暂无需要转换的歌曲.");
@@ -80,78 +76,104 @@ public class NeteaseMusic
         // 按文件大小降序排列，配合动态队列实现 LPT 负载均衡，消除长尾等待
         fileInfoList.Sort((a, b) => b.Length.CompareTo(a.Length));
 
-        Console.WriteLine($"找到 {fileInfoList.Count} 首歌曲.");
+        var total = fileInfoList.Count;
+        var effectiveThreads = total > 1 ? Math.Min(options.ThreadNum, total) : 1;
+        var digits = total.ToString().Length;
+        var progWidth = Math.Max(digits * 2 + 3, 6);
+        var sep = new string('-', progWidth + 28 + MaxNameCols);
+        int completed = 0, failed = 0;
+
+        Console.WriteLine($"并发线程: {effectiveThreads} | 待转换: {total} 首\n");
+        Console.WriteLine($"{"进度" + new string(' ', progWidth - 4)}  格式      音频      封面  歌曲\n{sep}");
 
         var stopWatch = Stopwatch.StartNew();
 
-        if (options.ThreadNum > 1 && fileInfoList.Count > 1)
+        void Process(FileInfo fileInfo, WorkerState state)
         {
-            var degree = Math.Min(options.ThreadNum, fileInfoList.Count);
-            var partitioner = Partitioner.Create(fileInfoList, EnumerablePartitionerOptions.NoBuffering);
-            Parallel.ForEach(
-                partitioner,
-                new ParallelOptions { MaxDegreeOfParallelism = degree },
-                () => new WorkerState(),
-                (fileInfo, _, state) =>
+            var ncmObject = new NcmObject
+            {
+                FileName = fileInfo.Name,
+                OutputDirectory = outputDir,
+                WorkBuffer = state.WorkBuffer,
+                AudioBuffer = state.AudioBuffer,
+                Rc4 = state.Rc4
+            };
+
+            try
+            {
+                using (var fs = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
+                           ReadBufferSize, FileOptions.SequentialScan))
                 {
-                    ProcessSingleFile(fileInfo, outputDir, state);
-                    return state;
-                },
+                    state.Chain.Handle(fileInfo, fs, state.Rc4KeyBuffer, state.PictureBuffer, ncmObject);
+                }
+
+                state.AudioBuffer = ncmObject.AudioBuffer;
+                PrintRow(ref completed, total, digits, progWidth,
+                    (ncmObject.NeteaseCopyrightData?.Format ?? "?").ToUpperInvariant(),
+                    NcmObject.FormatSize(ncmObject.MusicDataArrayLength),
+                    NcmObject.FormatSize(ncmObject.AlbumImageLength),
+                    Path.GetFileNameWithoutExtension(fileInfo.Name.AsSpan()));
+            }
+            catch (Exception e)
+            {
+                Interlocked.Increment(ref failed);
+                PrintRow(ref completed, total, digits, progWidth, "FAIL", "-", "-",
+                    $"{Path.GetFileNameWithoutExtension(fileInfo.Name.AsSpan())} ({e.Message})", isError: true);
+            }
+            finally
+            {
+                if (ncmObject.RentedPictureBuffer is not null)
+                    ArrayPool<byte>.Shared.Return(ncmObject.RentedPictureBuffer);
+            }
+        }
+
+        if (effectiveThreads > 1)
+        {
+            Parallel.ForEach(
+                Partitioner.Create(fileInfoList, EnumerablePartitionerOptions.NoBuffering),
+                new ParallelOptions { MaxDegreeOfParallelism = effectiveThreads },
+                () => new WorkerState(),
+                (fileInfo, _, state) => { Process(fileInfo, state); return state; },
                 _ => { });
         }
         else
         {
             var state = new WorkerState();
-            foreach (var fileInfo in fileInfoList)
-            {
-                ProcessSingleFile(fileInfo, outputDir, state);
-            }
+            foreach (var fileInfo in fileInfoList) Process(fileInfo, state);
         }
 
         stopWatch.Stop();
-
-        Console.WriteLine($"已完成！用时 {stopWatch.Elapsed:hh\\:mm\\:ss\\:fffff}");
+        Console.WriteLine(sep);
+        Console.WriteLine(failed == 0
+            ? $"完成: 共 {total} 首，用时 {stopWatch.Elapsed:hh\\:mm\\:ss\\.ff}"
+            : $"完成: 成功 {total - failed} 首，失败 {failed} 首，用时 {stopWatch.Elapsed:hh\\:mm\\:ss\\.ff}");
     }
 
-    private static void ProcessSingleFile(FileInfo fileInfo, string outputDir, WorkerState state)
+    private static void PrintRow(ref int completed, int total, int digits, int progWidth,
+        string tag, string audio, string cover, ReadOnlySpan<char> name, bool isError = false)
     {
-        var ncmObject = new NcmObject
+        var suffix = $"  {tag,-4}  {audio,8}  {cover,8}  {Truncate(name, MaxNameCols)}";
+        lock (ConsoleLock)
         {
-            FileName = fileInfo.Name,
-            OutputDirectory = outputDir,
-            WorkBuffer = state.WorkBuffer,
-            AudioBuffer = state.AudioBuffer,
-            Rc4 = state.Rc4
-        };
+            var prog = $"[{(++completed).ToString().PadLeft(digits)}/{total}]".PadRight(progWidth);
+            if (isError) Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine(prog + suffix);
+            if (isError) Console.ResetColor();
+        }
+    }
 
-        try
+    private static string Truncate(ReadOnlySpan<char> text, int maxCols)
+    {
+        int width = 0, cutIdx = -1;
+        for (var i = 0; i < text.Length; i++)
         {
-            using (var fs = new FileStream(fileInfo.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
-                       ReadBufferSize, FileOptions.SequentialScan))
-            {
-                state.Chain.Handle(fileInfo, fs, state.Rc4KeyBuffer, state.PictureBuffer, ncmObject);
-            }
-
-            state.AudioBuffer = ncmObject.AudioBuffer;
-            Console.WriteLine(ncmObject.ToString());
+            var cw = text[i] is (>= '\u1100' and <= '\u115F') or (>= '\u2E80' and <= '\uA4CF')
+                or (>= '\uAC00' and <= '\uD7A3') or (>= '\uF900' and <= '\uFAFF')
+                or (>= '\uFE10' and <= '\uFE6F') or (>= '\uFF01' and <= '\uFF60') or (>= '\uFFE0' and <= '\uFFE6') ? 2 : 1;
+            if (width + cw <= maxCols - 3) cutIdx = i + 1;
+            if ((width += cw) > maxCols) return string.Concat(text[..Math.Max(cutIdx, 0)], "...");
         }
-        catch (Exception e)
-        {
-            lock (ConsoleLock)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"FileName: {ncmObject.FileName}\n Error: {e}");
-                Console.ResetColor();
-            }
-        }
-        finally
-        {
-            if (ncmObject.RentedPictureBuffer is not null)
-            {
-                ArrayPool<byte>.Shared.Return(ncmObject.RentedPictureBuffer);
-                ncmObject.RentedPictureBuffer = null;
-            }
-        }
+        return text.ToString();
     }
 
     private static HeaderHandler AssembleChain()
