@@ -9,7 +9,6 @@ public class RC4
     private readonly byte[] _box = new byte[256];
     private readonly byte[] _keyStream = new byte[256];
 
-    public void KSA(byte[] key) => KSA((ReadOnlySpan<byte>)key);
 
     public void KSA(ReadOnlySpan<byte> key)
     {
@@ -31,7 +30,6 @@ public class RC4
         }
     }
 
-    public void PRGA(byte[] data, int length) => PRGA(data.AsSpan(0, length), 0);
 
     public void PRGA(Span<byte> data, long streamOffset = 0)
     {

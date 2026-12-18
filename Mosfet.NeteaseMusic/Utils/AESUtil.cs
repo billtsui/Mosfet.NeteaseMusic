@@ -49,12 +49,6 @@ public class AESUtil
         return entry.AesInstance;
     }
 
-    public static byte[] Decrypt(byte[] dataToDecrypt, byte[] key)
-    {
-        var aesAlgorithm = GetAesForKey(key);
-        return aesAlgorithm.DecryptEcb(dataToDecrypt, PaddingMode.PKCS7);
-    }
-
     public static int DecryptEcb(ReadOnlySpan<byte> ciphertext, byte[] key, Span<byte> destination)
     {
         var aesAlgorithm = GetAesForKey(key);
